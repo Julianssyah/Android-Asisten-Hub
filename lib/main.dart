@@ -31,8 +31,6 @@ Future<void> main() async {
   final prefs = await SharedPreferences.getInstance();
   await PluginLocalNotificationService(prefs: prefs)
       .getOrInitInstallBaselineWib();
-  await PluginLocalNotificationService(prefs: prefs)
-      .getOrInitInstallBaselineWib();
   final env = EnvConfig.fromEnvironment();
   final supabaseBootstrap = await SupabaseConfig.initialize(env);
   unawaited(PluginBackgroundWorkScheduler().initialize());

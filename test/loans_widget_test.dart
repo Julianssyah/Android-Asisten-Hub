@@ -176,6 +176,10 @@ class _StubFinanceRepo implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {}
 
@@ -187,6 +191,9 @@ class _StubFinanceRepo implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 

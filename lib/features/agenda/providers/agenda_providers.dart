@@ -10,6 +10,8 @@ import '../../../data/models/todo_model.dart';
 import '../../../data/repositories/agenda_repository.dart';
 import '../../../data/services/background_sync_service.dart';
 import '../../../data/services/local_notification_service.dart';
+import '../../dashboard/providers/dashboard_provider.dart';
+import 'notification_sync_coordinator.dart';
 
 final agendaRepositoryProvider = Provider<AgendaRepository>((ref) {
   final apiClient = ref.watch(apiClientProvider);
@@ -137,7 +139,20 @@ final agendaTodosProvider = FutureProvider<AgendaTodosSnapshot>((ref) async {
 final userSettingsProvider = FutureProvider<UserSettingsModel>((ref) async {
   ref.watch(agendaRevisionProvider);
   final repo = ref.watch(agendaRepositoryProvider);
-  return repo.fetchSettings();
+  final settings = await repo.fetchSettings();
+  await ref
+      .read(sharedPreferencesProvider)
+      ?.setBool(
+        StorageKeys.agendaNotificationsEnabled,
+        settings.agendaNotificationsEnabled,
+      );
+  if (!settings.agendaNotificationsEnabled) {
+    final notifications = ref.read(localNotificationServiceProvider);
+    if (notifications.loadScheduledReminderIds().isNotEmpty) {
+      await notifications.cancelAllPendingNotifications();
+    }
+  }
+  return settings;
 });
 
 final notificationDiagnosticsProvider =
@@ -157,6 +172,27 @@ class AgendaActions {
   AgendaRepository get _repo => _ref.read(agendaRepositoryProvider);
   LocalNotificationService get _notifications =>
       _ref.read(localNotificationServiceProvider);
+
+  Future<bool> _isAgendaNotificationsEnabled() async {
+    final loaded = _ref.read(userSettingsProvider).value;
+    if (loaded != null) return loaded.agendaNotificationsEnabled;
+    final cached = _ref
+        .read(sharedPreferencesProvider)
+        ?.getBool(StorageKeys.agendaNotificationsEnabled);
+    if (cached != null) return cached;
+    try {
+      final fetched = await _repo.fetchSettings();
+      await _ref
+          .read(sharedPreferencesProvider)
+          ?.setBool(
+            StorageKeys.agendaNotificationsEnabled,
+            fetched.agendaNotificationsEnabled,
+          );
+      return fetched.agendaNotificationsEnabled;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<ScheduleModel> createSchedule({
     required String title,
@@ -178,7 +214,8 @@ class AgendaActions {
     );
     if (created.remindMinutesBefore > 0 && !created.isCompleted) {
       await _notifications.setReminderSuppressed(created.id, false);
-      if (await _notifications.areNotificationsAllowedSilently()) {
+      final enabled = await _isAgendaNotificationsEnabled();
+      if (enabled && await _notifications.areNotificationsAllowedSilently()) {
         await _notifications.scheduleForSchedule(
           created,
           promptPermissions: false,
@@ -221,7 +258,12 @@ class AgendaActions {
       await _notifications.cancelForSchedule(updated.id);
       _ref.read(nativeSyncRevisionProvider.notifier).bump();
     } else if (_notifications.hasScheduledReminder(updated.id)) {
-      await _notifications.scheduleForSchedule(updated);
+      final enabled = await _isAgendaNotificationsEnabled();
+      if (!enabled) {
+        await _notifications.cancelAllPendingNotifications();
+      } else {
+        await _notifications.scheduleForSchedule(updated);
+      }
       _ref.read(nativeSyncRevisionProvider.notifier).bump();
     }
 
@@ -239,6 +281,14 @@ class AgendaActions {
   Future<LocalNotificationResult> scheduleLocalReminder(
     ScheduleModel schedule,
   ) async {
+    final enabled = await _isAgendaNotificationsEnabled();
+    if (!enabled) {
+      await _notifications.cancelAllPendingNotifications();
+      _ref.read(nativeSyncRevisionProvider.notifier).bump();
+      return const LocalNotificationResult(
+        status: LocalNotificationSyncStatus.skippedDisabled,
+      );
+    }
     await _notifications.setReminderSuppressed(schedule.id, false);
     final result = await _notifications.scheduleForSchedule(schedule);
     if (result.isScheduled) {
@@ -323,11 +373,39 @@ class AgendaActions {
   Future<UserSettingsModel> updateSettings({
     bool? autoRolloverTodos,
     int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
   }) async {
     final updated = await _repo.updateSettings(
       autoRolloverTodos: autoRolloverTodos,
       defaultBillRemindDays: defaultBillRemindDays,
+      agendaNotificationsEnabled: agendaNotificationsEnabled,
     );
+    await _ref
+        .read(sharedPreferencesProvider)
+        ?.setBool(
+          StorageKeys.agendaNotificationsEnabled,
+          updated.agendaNotificationsEnabled,
+        );
+
+    if (!updated.agendaNotificationsEnabled) {
+      await _notifications.cancelAllPendingNotifications();
+      _ref.read(nativeSyncRevisionProvider.notifier).bump();
+    } else if (agendaNotificationsEnabled == true) {
+      await _notifications.requestNotificationsPermissionOnDemand();
+      if (await _notifications.areNotificationsAllowedSilently()) {
+        await _ref
+            .read(backgroundWorkSchedulerProvider)
+            .ensurePeriodicSyncRegistered();
+        final overview =
+            _ref.read(dashboardOverviewProvider).value ??
+            await _ref.read(dashboardRepositoryProvider).fetchDashboardOverview();
+        await _ref
+            .read(notificationSyncCoordinatorProvider)
+            .syncHeldNotificationsFromOverview(overview);
+      }
+      _ref.read(nativeSyncRevisionProvider.notifier).bump();
+    }
+
     _ref.read(agendaRevisionProvider.notifier).bump();
     return updated;
   }

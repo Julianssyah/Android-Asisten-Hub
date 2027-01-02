@@ -53,3 +53,8 @@ env.json
 .env.*
 !.env.example
 
+# Local backend/reference docs (keep logo only)
+/documentation/*
+!/documentation/logo.png
+
+

@@ -17,6 +17,7 @@ import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/date_wib_formatter.dart';
 import '../models/dashboard_overview_model.dart';
 import '../models/schedule_model.dart';
+import '../repositories/agenda_repository.dart';
 import '../repositories/dashboard_repository.dart';
 import 'local_notification_service.dart';
 
@@ -27,15 +28,25 @@ const String kBackgroundReconnectSyncUniqueName =
 const String kBackgroundReconnectSyncTaskName = 'reconnectCatchUpSync';
 
 /// Shared helper used by both foreground API refreshes and headless WorkManager
-/// background runs to deliver held schedule reminders, bill alerts, and arm
-/// upcoming schedule alarms once notification permissions are enabled.
+/// background runs to deliver held schedule reminders, today's To-Dos, bill
+/// alerts, and arm upcoming schedule alarms (including multi-day/H-1 and
+/// `is_all_day` schedules) when [agendaNotificationsEnabled] and OS permissions
+/// are enabled. When [agendaNotificationsEnabled] is `false`, all pending local
+/// notifications are cancelled.
 Future<int> deliverOverviewNotifications({
   required DashboardOverviewModel overview,
   required LocalNotificationService notifications,
   required AppStrings strings,
   required DateTime nowWib,
+  List<ScheduleModel> upcomingSchedules = const <ScheduleModel>[],
+  bool agendaNotificationsEnabled = true,
 }) async {
   await notifications.reloadPreferencesCache();
+  if (!agendaNotificationsEnabled) {
+    await notifications.cancelAllPendingNotifications();
+    return 0;
+  }
+
   final allowed = await notifications.areNotificationsAllowedSilently();
   if (!allowed) return 0;
 
@@ -47,8 +58,18 @@ Future<int> deliverOverviewNotifications({
   );
   var delivered = 0;
 
-  for (final ScheduleModel s in overview.todaySchedules) {
-    if (s.isCompleted || s.remindMinutesBefore <= 0) continue;
+  final mergedSchedules = <String, ScheduleModel>{
+    for (final s in overview.todaySchedules) s.id: s,
+    for (final s in upcomingSchedules) s.id: s,
+  };
+
+  for (final ScheduleModel s in mergedSchedules.values) {
+    if (s.isCompleted || s.remindMinutesBefore <= 0) {
+      if (notifications.hasScheduledReminder(s.id)) {
+        await notifications.cancelForSchedule(s.id);
+      }
+      continue;
+    }
     final triggerWib = s.reminderTriggerWib;
     if (triggerWib == null) continue;
     final effectiveEnd =
@@ -79,6 +100,25 @@ Future<int> deliverOverviewNotifications({
         !notifications.isReminderSuppressed(s.id)) {
       await notifications.scheduleForSchedule(s, promptPermissions: false);
     }
+  }
+
+  final pendingTodayTodos = overview.todayTodos
+      .where((todo) => !todo.isDone)
+      .toList(growable: false);
+  if (pendingTodayTodos.isNotEmpty) {
+    final dayKey = overview.today.isNotEmpty
+        ? overview.today
+        : DateWibFormatter.formatDateIso(nowWib);
+    final didDeliverTodo = await notifications.deliverCatchUpNotification(
+      dedupKey: 'todos_$dayKey',
+      notificationId: stableScheduleNotificationId('todos:$dayKey'),
+      title: strings.catchUpTodoSummaryTitle(pendingTodayTodos.length),
+      body: strings.catchUpTodoSummaryBody(
+        pendingTodayTodos.map((t) => t.taskTitle).toList(growable: false),
+      ),
+      payload: 'todos:$dayKey',
+    );
+    if (didDeliverTodo) delivered += 1;
   }
 
   for (final bill in overview.alertBills) {
@@ -158,7 +198,44 @@ void backgroundNotificationCallbackDispatcher() {
             SupabaseConfig.clientOrNull?.auth.currentSession?.accessToken,
       );
       final repo = ApiDashboardRepository(apiClient);
-      final overview = await repo.fetchDashboardOverview();
+      final agendaRepo = ApiAgendaRepository(apiClient);
+      var agendaNotificationsEnabled =
+          prefs.getBool(StorageKeys.agendaNotificationsEnabled) ?? false;
+      try {
+        final settings = await agendaRepo.fetchSettings();
+        agendaNotificationsEnabled = settings.agendaNotificationsEnabled;
+        await prefs.setBool(
+          StorageKeys.agendaNotificationsEnabled,
+          agendaNotificationsEnabled,
+        );
+      } catch (_) {
+        // Keep last cached value if settings endpoint fails transiently.
+      }
+
+      if (!agendaNotificationsEnabled) {
+        await notifications.cancelAllPendingNotifications();
+        await saveDiag('nonaktif (0 notif)');
+        return true;
+      }
+
+      final nowWib = DateWibFormatter.nowWib();
+      final startDate = DateWibFormatter.formatDateIso(nowWib);
+      final endDate = DateWibFormatter.formatDateIso(
+        DateTime(nowWib.year, nowWib.month, nowWib.day + 8),
+      );
+
+      final overview = await repo.fetchDashboardOverview(todayWib: startDate);
+      var upcomingSchedules = const <ScheduleModel>[];
+      try {
+        final snap = await agendaRepo.fetchSchedulesForRange(
+          startDate: startDate,
+          endDate: endDate,
+        );
+        upcomingSchedules = snap.items;
+      } catch (_) {
+        // Fallback to overview.todaySchedules if range query fails transiently.
+      }
+
       final language = AppLanguage.fromCode(
         prefs.getString(StorageKeys.appLocaleCode),
       );
@@ -166,7 +243,9 @@ void backgroundNotificationCallbackDispatcher() {
         overview: overview,
         notifications: notifications,
         strings: AppStrings(language),
-        nowWib: DateWibFormatter.nowWib(),
+        nowWib: nowWib,
+        upcomingSchedules: upcomingSchedules,
+        agendaNotificationsEnabled: agendaNotificationsEnabled,
       );
       await saveDiag('ok ($delivered notif)');
       return true;

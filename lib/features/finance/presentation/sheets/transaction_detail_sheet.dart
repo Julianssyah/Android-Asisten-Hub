@@ -24,6 +24,7 @@ Future<void> showTransactionDetailSheet(
   await showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
+    useRootNavigator: true,
     useSafeArea: true,
     builder: (sheetContext) => TransactionDetailSheet(
       transaction: transaction,
@@ -138,6 +139,11 @@ class _TransactionDetailSheetState
     final targetName = tx.toAccountId != null
         ? (widget.accountsById[tx.toAccountId!]?.name ?? tx.toAccountId!)
         : null;
+    final cleanNote = tx.cleanUserNote;
+    final structuredItems = tx.effectiveItems;
+    final effectiveExtraFee = tx.effectiveExtraFee;
+    final effectiveDiscount = tx.effectiveDiscountAmount;
+    final hasBreakdown = tx.hasStructuredBreakdown;
 
     final formattedAmount =
         tx.type == TransactionType.internalTransfer &&
@@ -221,18 +227,19 @@ class _TransactionDetailSheetState
                       label: strings.realBalanceSnapshotLabel,
                       value: CurrencyFormatter.format(tx.realBalanceSnapshot!),
                     ),
-                  if (tx.note != null && tx.note!.trim().isNotEmpty)
+                  if (cleanNote != null && cleanNote.isNotEmpty)
                     _DetailRow(
                       label: strings.noteOptionalLabel,
-                      value: tx.note!,
+                      value: cleanNote,
                     ),
                 ],
               ),
             ),
           ),
-          if (tx.items.isNotEmpty) ...<Widget>[
+          if (hasBreakdown) ...<Widget>[
             const SizedBox(height: 12),
             Card(
+              key: const Key('tx_detail_breakdown_card'),
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Column(
@@ -245,7 +252,7 @@ class _TransactionDetailSheetState
                       ),
                     ),
                     const SizedBox(height: 8),
-                    ...tx.items.map(
+                    ...structuredItems.map(
                       (item) => Padding(
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Row(
@@ -279,6 +286,28 @@ class _TransactionDetailSheetState
                           ],
                         ),
                       ),
+                    ),
+                    if (structuredItems.isNotEmpty) const Divider(height: 16),
+                    if (structuredItems.isNotEmpty)
+                      _DetailRow(
+                        label: strings.txItemsSubtotalLabel,
+                        value: CurrencyFormatter.format(
+                          tx.effectiveItemsSubtotal,
+                        ),
+                      ),
+                    if (effectiveExtraFee > 0)
+                      _DetailRow(
+                        label: strings.txExtraFeeLabel,
+                        value: '+${CurrencyFormatter.format(effectiveExtraFee)}',
+                      ),
+                    if (effectiveDiscount > 0)
+                      _DetailRow(
+                        label: strings.txDiscountAmountLabel,
+                        value: '-${CurrencyFormatter.format(effectiveDiscount)}',
+                      ),
+                    _DetailRow(
+                      label: strings.txFinalTotalLabel,
+                      value: CurrencyFormatter.format(tx.amount),
                     ),
                   ],
                 ),

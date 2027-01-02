@@ -39,6 +39,84 @@ void main() {
       expect(tx.items.single.unitPrice, 3500);
     });
 
+    test('parses extra_fee, discount_amount, and strips legacy combined note without duplication', () {
+      final structured = TransactionModel.fromJson(<String, dynamic>{
+        'id': 'tx-struct',
+        'type': 'expense',
+        'title': 'Belanja Online',
+        'category': 'Shopping',
+        'amount': 53000,
+        'extra_fee': 5000,
+        'discount_amount': 2000,
+        'note': 'Beli kebutuhan kantor',
+        'source_method': 'receipt_scan',
+        'account_id': 'acc-1',
+        'transaction_date': '2026-12-24T12:00:00+07:00',
+        'items': <Map<String, dynamic>>[
+          <String, dynamic>{'name': 'Kertas A4', 'qty': 1, 'line_total': 50000},
+        ],
+      });
+      expect(structured.extraFee, 5000);
+      expect(structured.discountAmount, 2000);
+      expect(structured.effectiveItemsSubtotal, 50000);
+      expect(structured.cleanUserNote, 'Beli kebutuhan kantor');
+
+      // Legacy combined note with item/fee/discount + Catatan:
+      final legacyCombined = TransactionModel.fromJson(<String, dynamic>{
+        'id': 'tx-legacy',
+        'type': 'expense',
+        'title': 'Warung Kopi',
+        'category': 'Makanan & Minuman',
+        'amount': 11000,
+        'note':
+            'Es Teh (2x Rp 5.000 = Rp 10.000), Biaya/Pajak: Rp 2.000, Diskon: Rp 1.000, Catatan: Pakai gelas sendiri',
+        'source_method': 'manual',
+        'account_id': 'acc-1',
+        'transaction_date': '2026-12-24T12:00:00+07:00',
+        'items': const <Map<String, dynamic>>[],
+      });
+      expect(legacyCombined.effectiveItems.single.name, 'Es Teh');
+      expect(legacyCombined.effectiveItems.single.qty, 2);
+      expect(legacyCombined.effectiveItems.single.lineTotal, 10000);
+      expect(legacyCombined.effectiveExtraFee, 2000);
+      expect(legacyCombined.effectiveDiscountAmount, 1000);
+      expect(legacyCombined.cleanUserNote, 'Pakai gelas sendiri');
+
+      // Legacy combined note without Catatan: returns null cleanUserNote
+      final legacyNoUserNote = TransactionModel.fromJson(<String, dynamic>{
+        'id': 'tx-legacy-2',
+        'type': 'expense',
+        'title': 'Minimarket',
+        'category': 'Kebutuhan Harian',
+        'amount': 12000,
+        'note': 'Roti (1x Rp 10.000 = Rp 10.000), Biaya/Pajak: Rp 2.000',
+        'source_method': 'manual',
+        'account_id': 'acc-1',
+        'transaction_date': '2026-12-24T12:00:00+07:00',
+      });
+      expect(legacyNoUserNote.effectiveItems.single.name, 'Roti');
+      expect(legacyNoUserNote.effectiveExtraFee, 2000);
+      expect(legacyNoUserNote.cleanUserNote, isNull);
+
+      // Legacy receipt_scan note matching auto-generated item summary is stripped
+      final legacyScanSummary = TransactionModel.fromJson(<String, dynamic>{
+        'id': 'tx-legacy-3',
+        'type': 'expense',
+        'title': 'Indomaret',
+        'category': 'Makanan & Minuman',
+        'amount': 19500,
+        'note': 'Air Mineral 600ml x2, Roti Coklat x1',
+        'source_method': 'receipt_scan',
+        'account_id': 'acc-1',
+        'transaction_date': '2026-12-24T12:00:00+07:00',
+        'items': <Map<String, dynamic>>[
+          <String, dynamic>{'name': 'Air Mineral 600ml', 'qty': 2, 'line_total': 7000},
+          <String, dynamic>{'name': 'Roti Coklat', 'qty': 1, 'line_total': 12500},
+        ],
+      });
+      expect(legacyScanSummary.cleanUserNote, isNull);
+    });
+
     test('computes signedDeltaFor across all 9 transaction types including filtered transfer', () {
       TransactionModel buildTx(
         TransactionType type,

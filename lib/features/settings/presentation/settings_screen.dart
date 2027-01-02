@@ -9,8 +9,49 @@ import '../../../shared/widgets/language_selector_control.dart';
 import '../../agenda/providers/agenda_providers.dart';
 import '../../auth/providers/auth_provider.dart';
 
-class SettingsScreen extends ConsumerWidget {
+class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
+
+  @override
+  ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  bool _isUpdatingSettings = false;
+
+  Future<void> _updateServerSettings({
+    bool? autoRolloverTodos,
+    int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
+  }) async {
+    if (_isUpdatingSettings) return;
+    final strings = ref.read(appStringsProvider);
+    setState(() => _isUpdatingSettings = true);
+    try {
+      await ref
+          .read(agendaActionsProvider)
+          .updateSettings(
+            autoRolloverTodos: autoRolloverTodos,
+            defaultBillRemindDays: defaultBillRemindDays,
+            agendaNotificationsEnabled: agendaNotificationsEnabled,
+          );
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.expense,
+              content: Text(strings.friendlyApiError(err)),
+            ),
+          );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isUpdatingSettings = false);
+      }
+    }
+  }
 
   Future<void> _confirmAndSignOut(BuildContext context, WidgetRef ref) async {
     final strings = ref.read(appStringsProvider);
@@ -46,7 +87,7 @@ class SettingsScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final strings = ref.watch(appStringsProvider);
     final authState = ref.watch(authControllerProvider);
     final env = ref.watch(envConfigProvider);
@@ -198,37 +239,148 @@ class SettingsScreen extends ConsumerWidget {
                               ),
                             ],
                           ),
-                          data: (serverSettings) => Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: <Widget>[
-                              SwitchListTile.adaptive(
-                                key: const Key('settings_auto_rollover_switch'),
-                                contentPadding: EdgeInsets.zero,
-                                secondary: const Icon(
-                                  LucideIcons.refreshCcw,
-                                  size: 18,
-                                  color: AppColors.primary,
-                                ),
-                                title: Text(
-                                  strings.autoRolloverSettingLabel,
-                                  style: textTheme.titleSmall?.copyWith(
-                                    fontWeight: FontWeight.w700,
+                          data: (serverSettings) {
+                            final remindDayOptions = <int>{
+                              0,
+                              1,
+                              2,
+                              3,
+                              5,
+                              7,
+                              14,
+                              serverSettings.defaultBillRemindDays,
+                            }.toList()..sort();
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                SwitchListTile.adaptive(
+                                  key: const Key(
+                                    'settings_agenda_notifications_switch',
                                   ),
-                                ),
-                                subtitle: Text(
-                                  strings.autoRolloverSettingHint,
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: AppColors.textSecondary,
+                                  contentPadding: EdgeInsets.zero,
+                                  secondary: const Icon(
+                                    LucideIcons.bell,
+                                    size: 18,
+                                    color: AppColors.primary,
                                   ),
+                                  title: Text(
+                                    strings.agendaNotificationsSettingLabel,
+                                    style: textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    strings.agendaNotificationsSettingHint,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                  value:
+                                      serverSettings.agendaNotificationsEnabled,
+                                  onChanged:
+                                      (_isUpdatingSettings ||
+                                          !serverSettings
+                                              .agendaNotificationsSchemaReady)
+                                      ? null
+                                      : (val) => _updateServerSettings(
+                                          agendaNotificationsEnabled: val,
+                                        ),
                                 ),
-                                value: serverSettings.autoRolloverTodos,
-                                onChanged: (val) async {
-                                  await ref
-                                      .read(agendaActionsProvider)
-                                      .updateSettings(autoRolloverTodos: val);
-                                },
-                              ),
-                              const Divider(height: 24),
+                                if (!serverSettings
+                                    .agendaNotificationsSchemaReady) ...<Widget>[
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.warningSurface,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: AppColors.warning.withValues(
+                                          alpha: 0.35,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      strings
+                                          .agendaNotificationsSchemaNotReadyHint,
+                                      style: textTheme.labelSmall?.copyWith(
+                                        color: AppColors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                const Divider(height: 20),
+                                SwitchListTile.adaptive(
+                                  key: const Key(
+                                    'settings_auto_rollover_switch',
+                                  ),
+                                  contentPadding: EdgeInsets.zero,
+                                  secondary: const Icon(
+                                    LucideIcons.refreshCcw,
+                                    size: 18,
+                                    color: AppColors.primary,
+                                  ),
+                                  title: Text(
+                                    strings.autoRolloverSettingLabel,
+                                    style: textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    strings.autoRolloverSettingHint,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                  value: serverSettings.autoRolloverTodos,
+                                  onChanged: _isUpdatingSettings
+                                      ? null
+                                      : (val) => _updateServerSettings(
+                                          autoRolloverTodos: val,
+                                        ),
+                                ),
+                                const Divider(height: 20),
+                                DropdownButtonFormField<int>(
+                                  key: ValueKey<String>(
+                                    'settings_bill_remind_days_${serverSettings.defaultBillRemindDays}',
+                                  ),
+                                  initialValue:
+                                      serverSettings.defaultBillRemindDays,
+                                  isExpanded: true,
+                                  decoration: InputDecoration(
+                                    labelText:
+                                        strings.defaultBillRemindDaysLabel,
+                                    prefixIcon: const Icon(
+                                      LucideIcons.calendarClock,
+                                    ),
+                                  ),
+                                  items: remindDayOptions
+                                      .map(
+                                        (days) => DropdownMenuItem<int>(
+                                          value: days,
+                                          child: Text(
+                                            strings.billRemindDaysOptionLabel(
+                                              days,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      )
+                                      .toList(growable: false),
+                                  onChanged: _isUpdatingSettings
+                                      ? null
+                                      : (val) {
+                                          if (val != null &&
+                                              val !=
+                                                  serverSettings
+                                                      .defaultBillRemindDays) {
+                                            _updateServerSettings(
+                                              defaultBillRemindDays: val,
+                                            );
+                                          }
+                                        },
+                                ),
+                                const Divider(height: 24),
                               OutlinedButton.icon(
                                 key: const Key('settings_test_notif_btn'),
                                 onPressed: () async {
@@ -379,7 +531,8 @@ class SettingsScreen extends ConsumerWidget {
                                     ),
                                   ),
                             ],
-                          ),
+                          );
+                          },
                         ),
                   ),
                 ),

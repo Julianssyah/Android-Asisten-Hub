@@ -81,8 +81,14 @@ abstract class LocalNotificationService {
   >
   getPermissionDiagnostics();
 
+  /// Requests OS notification permission interactively on demand.
+  Future<bool> requestNotificationsPermissionOnDemand();
+
   /// Requests exact alarm permission ("Alarms & reminders") interactively on demand.
   Future<bool> requestExactAlarmPermissionOnly();
+
+  /// Cancels all pending scheduled local notifications and clears local reminder tracking.
+  Future<void> cancelAllPendingNotifications();
 
   /// Delivers an immediate catch-up notification at most once per WIB date for
   /// [dedupKey] (used when network connectivity returns with held alerts/reminders).
@@ -343,6 +349,17 @@ class PluginLocalNotificationService implements LocalNotificationService {
   }
 
   @override
+  Future<bool> requestNotificationsPermissionOnDemand() async {
+    if (!_isSupportedMobilePlatform) return false;
+    try {
+      await _ensureInitialized();
+      return await _requestPermissionOnDemand();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<bool> requestExactAlarmPermissionOnly() async {
     if (!_isSupportedMobilePlatform) return false;
     try {
@@ -547,6 +564,19 @@ class PluginLocalNotificationService implements LocalNotificationService {
     try {
       await _ensureInitialized();
       await _plugin.cancel(stableScheduleNotificationId(scheduleId));
+    } catch (_) {
+      // Best-effort cancellation on platform channel.
+    }
+  }
+
+  @override
+  Future<void> cancelAllPendingNotifications() async {
+    await _saveIds(<String>{});
+
+    if (!_isSupportedMobilePlatform) return;
+    try {
+      await _ensureInitialized();
+      await _plugin.cancelAll();
     } catch (_) {
       // Best-effort cancellation on platform channel.
     }

@@ -279,6 +279,10 @@ class FinanceActions {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {
     await _repo.createTransaction(
@@ -290,6 +294,10 @@ class FinanceActions {
       toAccountId: toAccountId,
       transactionDateIso: transactionDateIso,
       realBalanceSnapshot: realBalanceSnapshot,
+      items: items,
+      extraFee: extraFee,
+      discountAmount: discountAmount,
+      sourceMethod: sourceMethod,
       note: note,
     );
     _ref.read(ledgerRevisionProvider.notifier).bump();
@@ -302,6 +310,9 @@ class FinanceActions {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {
     await _repo.updateTransaction(
@@ -311,6 +322,9 @@ class FinanceActions {
       amount: amount,
       accountId: accountId,
       transactionDateIso: transactionDateIso,
+      items: items,
+      extraFee: extraFee,
+      discountAmount: discountAmount,
       note: note,
     );
     _ref.read(ledgerRevisionProvider.notifier).bump();

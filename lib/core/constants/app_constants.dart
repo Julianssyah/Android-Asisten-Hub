@@ -210,6 +210,7 @@ abstract final class StorageKeys {
       'agenda_catchup_delivered_notifs';
   static const String notifInstallBaselineWib = 'agenda_notif_install_baseline';
   static const String lastBgSyncInfo = 'agenda_last_bg_sync_info';
+  static const String agendaNotificationsEnabled = 'agenda_notifications_enabled';
 }
 
 /// Image compression constraints matching `documentation/constants.js` and

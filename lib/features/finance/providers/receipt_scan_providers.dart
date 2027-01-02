@@ -130,6 +130,8 @@ class ReceiptScanActions {
     required String accountId,
     required String transactionDateIso,
     required List<ReceiptItemDraft> items,
+    int extraFee = 0,
+    int discountAmount = 0,
     String? note,
   }) async {
     await _ref
@@ -141,6 +143,8 @@ class ReceiptScanActions {
           accountId: accountId,
           transactionDateIso: transactionDateIso,
           items: items,
+          extraFee: extraFee,
+          discountAmount: discountAmount,
           note: note,
         );
     _ref.read(ledgerRevisionProvider.notifier).bump();

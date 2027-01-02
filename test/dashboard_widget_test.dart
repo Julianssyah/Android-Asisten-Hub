@@ -10,6 +10,7 @@ import 'package:asisten_pribadi/data/models/accounts_snapshot.dart';
 import 'package:asisten_pribadi/data/models/dashboard_overview_model.dart';
 import 'package:asisten_pribadi/data/models/ledger_page_model.dart';
 import 'package:asisten_pribadi/data/models/monthly_audit_model.dart';
+import 'package:asisten_pribadi/data/models/transaction_model.dart';
 import 'package:asisten_pribadi/data/repositories/dashboard_repository.dart';
 import 'package:asisten_pribadi/data/repositories/finance_repository.dart';
 import 'package:asisten_pribadi/data/services/auth_service.dart';
@@ -223,6 +224,10 @@ class _FakeFinanceRepository implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {
     if (dashboardRepo.shouldFailInsufficientBalance) {
@@ -282,6 +287,9 @@ class _FakeFinanceRepository implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 

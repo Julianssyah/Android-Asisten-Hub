@@ -3,7 +3,11 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/app_providers.dart';
+import '../../../core/constants/app_constants.dart';
+import '../../../core/l10n/app_locale.dart';
+import '../../../core/utils/date_wib_formatter.dart';
 import '../../../data/models/dashboard_overview_model.dart';
+import '../../../data/models/schedule_model.dart';
 import '../../../data/services/background_sync_service.dart';
 import '../../../data/services/connectivity_service.dart';
 import '../../dashboard/providers/dashboard_provider.dart';
@@ -72,6 +76,7 @@ class NotificationSyncCoordinator {
     _ref.invalidate(dashboardOverviewProvider);
     _ref.invalidate(agendaMonthSchedulesProvider);
     _ref.invalidate(agendaTodosProvider);
+    _ref.invalidate(userSettingsProvider);
     _ref.invalidate(accountsSnapshotProvider);
     _ref.invalidate(financeLedgerProvider);
   }
@@ -105,17 +110,53 @@ class NotificationSyncCoordinator {
     final allowed = await notifications.areNotificationsAllowedSilently();
     if (!allowed) return 0;
 
+    final prefs = _ref.read(sharedPreferencesProvider);
+    var agendaNotificationsEnabled =
+        prefs?.getBool(StorageKeys.agendaNotificationsEnabled) ?? false;
+    try {
+      final settings = await _ref.read(agendaRepositoryProvider).fetchSettings();
+      agendaNotificationsEnabled = settings.agendaNotificationsEnabled;
+      await prefs?.setBool(
+        StorageKeys.agendaNotificationsEnabled,
+        agendaNotificationsEnabled,
+      );
+    } catch (_) {
+      // Keep cached preference if settings endpoint fails transiently.
+    }
+
+    if (!agendaNotificationsEnabled) {
+      await notifications.cancelAllPendingNotifications();
+      _ref.read(nativeSyncRevisionProvider.notifier).bump();
+      return 0;
+    }
+
     unawaited(
       _ref.read(backgroundWorkSchedulerProvider).ensurePeriodicSyncRegistered(),
     );
 
     final strings = _ref.read(appStringsProvider);
     final nowWib = _ref.read(wibClockProvider)();
+    final startDate = DateWibFormatter.formatDateIso(nowWib);
+    final endDate = DateWibFormatter.formatDateIso(
+      DateTime(nowWib.year, nowWib.month, nowWib.day + 8),
+    );
+    var upcomingSchedules = const <ScheduleModel>[];
+    try {
+      final snap = await _ref
+          .read(agendaRepositoryProvider)
+          .fetchSchedulesForRange(startDate: startDate, endDate: endDate);
+      upcomingSchedules = snap.items;
+    } catch (_) {
+      // Fallback to overview.todaySchedules if range request fails transiently.
+    }
+
     return deliverOverviewNotifications(
       overview: overview,
       notifications: notifications,
       strings: strings,
       nowWib: nowWib,
+      upcomingSchedules: upcomingSchedules,
+      agendaNotificationsEnabled: true,
     );
   }
 }

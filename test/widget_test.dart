@@ -14,6 +14,7 @@ import 'package:asisten_pribadi/data/models/ledger_page_model.dart';
 import 'package:asisten_pribadi/data/models/monthly_audit_model.dart';
 import 'package:asisten_pribadi/data/models/schedule_model.dart';
 import 'package:asisten_pribadi/data/models/todo_model.dart';
+import 'package:asisten_pribadi/data/models/transaction_model.dart';
 import 'package:asisten_pribadi/data/repositories/agenda_repository.dart';
 import 'package:asisten_pribadi/data/repositories/dashboard_repository.dart';
 import 'package:asisten_pribadi/data/repositories/finance_repository.dart';
@@ -176,6 +177,10 @@ class _StubFinanceRepository implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {}
 
@@ -187,6 +192,9 @@ class _StubFinanceRepository implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 
@@ -212,6 +220,19 @@ class _StubAgendaRepository implements AgendaRepository {
       items: <ScheduleModel>[],
       rangeStart: '',
       rangeEnd: '',
+      totalCount: 0,
+    );
+  }
+
+  @override
+  Future<AgendaSchedulesSnapshot> fetchSchedulesForRange({
+    required String startDate,
+    required String endDate,
+  }) async {
+    return AgendaSchedulesSnapshot(
+      items: const <ScheduleModel>[],
+      rangeStart: startDate,
+      rangeEnd: endDate,
       totalCount: 0,
     );
   }
@@ -299,6 +320,7 @@ class _StubAgendaRepository implements AgendaRepository {
   Future<UserSettingsModel> updateSettings({
     bool? autoRolloverTodos,
     int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
   }) => fetchSettings();
 }
 

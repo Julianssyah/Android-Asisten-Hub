@@ -221,6 +221,10 @@ class _StableFinanceRepo implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {}
 
@@ -232,6 +236,9 @@ class _StableFinanceRepo implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 
@@ -247,6 +254,17 @@ class _StableAgendaRepo implements AgendaRepository {
     items: const <ScheduleModel>[],
     rangeStart: '$monthYYYYMM-01',
     rangeEnd: '$monthYYYYMM-31',
+    totalCount: 0,
+  );
+
+  @override
+  Future<AgendaSchedulesSnapshot> fetchSchedulesForRange({
+    required String startDate,
+    required String endDate,
+  }) async => AgendaSchedulesSnapshot(
+    items: const <ScheduleModel>[],
+    rangeStart: startDate,
+    rangeEnd: endDate,
     totalCount: 0,
   );
 
@@ -322,6 +340,7 @@ class _StableAgendaRepo implements AgendaRepository {
   Future<UserSettingsModel> updateSettings({
     bool? autoRolloverTodos,
     int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
   }) async => fetchSettings();
 }
 
@@ -368,7 +387,13 @@ class _NoopNotifService implements LocalNotificationService {
   Set<String> loadScheduledReminderIds() => const <String>{};
 
   @override
+  Future<bool> requestNotificationsPermissionOnDemand() async => false;
+
+  @override
   Future<bool> requestExactAlarmPermissionOnly() async => false;
+
+  @override
+  Future<void> cancelAllPendingNotifications() async {}
 
   @override
   Future<LocalNotificationResult> scheduleForSchedule(

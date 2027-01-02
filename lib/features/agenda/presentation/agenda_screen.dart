@@ -1,10 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/config/app_providers.dart';
 import '../../../core/constants/app_constants.dart';
+import '../../../core/l10n/app_locale.dart';
 import '../../../core/l10n/app_strings.dart';
+import '../../../core/routing/app_router.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/date_wib_formatter.dart';
 import '../../../data/models/schedule_model.dart';
@@ -166,6 +169,24 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
               SnackBar(content: Text(strings.reminderCancelledSuccess)),
             );
         }
+        return;
+      }
+
+      final globalEnabled =
+          ref.read(userSettingsProvider).value?.agendaNotificationsEnabled ??
+          ref
+              .read(sharedPreferencesProvider)
+              ?.getBool(StorageKeys.agendaNotificationsEnabled) ??
+          false;
+      if (!globalEnabled) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              backgroundColor: AppColors.warning,
+              content: Text(strings.reminderGlobalDisabledMsg),
+            ),
+          );
         return;
       }
 
@@ -374,6 +395,12 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
   ) {
     final calState = ref.watch(agendaCalendarProvider);
     final schedulesAsync = ref.watch(agendaMonthSchedulesProvider);
+    final agendaNotificationsEnabled =
+        ref.watch(userSettingsProvider).value?.agendaNotificationsEnabled ??
+        ref
+            .watch(sharedPreferencesProvider)
+            ?.getBool(StorageKeys.agendaNotificationsEnabled) ??
+        false;
     ref.watch(nativeSyncRevisionProvider);
     final notificationService = ref.watch(localNotificationServiceProvider);
     final localeCode = strings.language.code;
@@ -418,28 +445,69 @@ class _AgendaScreenState extends ConsumerState<AgendaScreen> {
             ),
             const SizedBox(height: 10),
             Container(
+              key: agendaNotificationsEnabled
+                  ? null
+                  : const Key('agenda_notifications_disabled_banner'),
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: AppColors.highlight,
+                color: agendaNotificationsEnabled
+                    ? AppColors.highlight
+                    : AppColors.warningSurface,
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.highlightBorder),
+                border: Border.all(
+                  color: agendaNotificationsEnabled
+                      ? AppColors.highlightBorder
+                      : AppColors.warning.withValues(alpha: 0.35),
+                ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Icon(
-                    LucideIcons.info,
+                  Icon(
+                    agendaNotificationsEnabled
+                        ? LucideIcons.info
+                        : LucideIcons.bellOff,
                     size: 16,
-                    color: AppColors.primaryPressed,
+                    color: agendaNotificationsEnabled
+                        ? AppColors.primaryPressed
+                        : AppColors.warning,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      strings.syncBannerNote,
-                      style: textTheme.labelSmall?.copyWith(
-                        color: AppColors.primaryPressed,
-                        height: 1.35,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          agendaNotificationsEnabled
+                              ? strings.syncBannerNote
+                              : strings.agendaNotificationsDisabledBanner,
+                          style: textTheme.labelSmall?.copyWith(
+                            color: agendaNotificationsEnabled
+                                ? AppColors.primaryPressed
+                                : AppColors.textPrimary,
+                            height: 1.35,
+                          ),
+                        ),
+                        if (!agendaNotificationsEnabled) ...<Widget>[
+                          const SizedBox(height: 6),
+                          OutlinedButton.icon(
+                            key: const Key('agenda_open_settings_button'),
+                            onPressed: () => context.push(AppRoutes.settings),
+                            icon: const Icon(
+                              LucideIcons.arrowUpRight,
+                              size: 14,
+                            ),
+                            label: Text(strings.openSettingsButton),
+                            style: OutlinedButton.styleFrom(
+                              minimumSize: const Size(0, 32),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              backgroundColor: AppColors.surface,
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                 ],

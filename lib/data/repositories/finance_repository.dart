@@ -4,6 +4,7 @@ import '../../core/network/api_endpoints.dart';
 import '../models/accounts_snapshot.dart';
 import '../models/ledger_page_model.dart';
 import '../models/monthly_audit_model.dart';
+import '../models/transaction_model.dart';
 
 /// Data boundary for multi-account management and ledger operations via `/api/v1/*`.
 abstract class FinanceRepository {
@@ -37,6 +38,10 @@ abstract class FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   });
 
@@ -47,6 +52,9 @@ abstract class FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   });
 
@@ -140,6 +148,10 @@ class ApiFinanceRepository implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {
     final trimmedNote = note?.trim();
@@ -149,6 +161,9 @@ class ApiFinanceRepository implements FinanceRepository {
     final effectiveToAccount = type == TransactionType.internalTransfer
         ? toAccountId
         : null;
+    final effectiveItems = items
+        ?.map((item) => item.toJson())
+        .toList(growable: false);
 
     await _apiClient.post(
       ApiEndpoints.transactions,
@@ -160,7 +175,13 @@ class ApiFinanceRepository implements FinanceRepository {
         'account_id': accountId,
         'to_account_id': ?effectiveToAccount,
         'transaction_date': transactionDateIso,
+        'source_method': sourceMethod,
         'real_balance_snapshot': ?realBalanceSnapshot,
+        if (effectiveItems != null && effectiveItems.isNotEmpty)
+          'items': effectiveItems,
+        if (extraFee != null && extraFee > 0) 'extra_fee': extraFee,
+        if (discountAmount != null && discountAmount > 0)
+          'discount_amount': discountAmount,
         'note': ?effectiveNote,
       },
     );
@@ -174,12 +195,18 @@ class ApiFinanceRepository implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {
     final trimmedNote = note?.trim();
     final effectiveNote = (trimmedNote != null && trimmedNote.isNotEmpty)
         ? trimmedNote
         : null;
+    final effectiveItems = items
+        ?.map((item) => item.toJson())
+        .toList(growable: false);
 
     await _apiClient.patch(
       ApiEndpoints.transactionById(id),
@@ -189,6 +216,9 @@ class ApiFinanceRepository implements FinanceRepository {
         'amount': amount,
         'account_id': accountId,
         'transaction_date': transactionDateIso,
+        'items': ?effectiveItems,
+        'extra_fee': ?extraFee,
+        'discount_amount': ?discountAmount,
         'note': effectiveNote,
       },
     );

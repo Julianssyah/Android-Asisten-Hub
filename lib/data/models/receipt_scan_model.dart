@@ -203,7 +203,8 @@ class ReceiptScanResult {
     required this.category,
     this.transactionDateWib,
     required this.items,
-    required this.adjustmentFee,
+    this.extraFee = 0,
+    this.discountAmount = 0,
     required this.serverTotalAmount,
     required this.totalMismatch,
   });
@@ -223,8 +224,21 @@ class ReceiptScanResult {
               .toList(growable: false)
         : const <ReceiptItemDraft>[];
 
-    final adjustmentFee =
+    final legacyAdjustmentFee =
         CurrencyFormatter.tryParseBigIntFromJson(json['adjustment_fee']) ?? 0;
+    final parsedExtraFee = CurrencyFormatter.tryParseBigIntFromJson(
+      json['extra_fee'],
+    );
+    final parsedDiscount = CurrencyFormatter.tryParseBigIntFromJson(
+      json['discount_amount'],
+    );
+    final extraFee = parsedExtraFee != null
+        ? (parsedExtraFee < 0 ? 0 : parsedExtraFee)
+        : (legacyAdjustmentFee > 0 ? legacyAdjustmentFee : 0);
+    final discountAmount = parsedDiscount != null
+        ? (parsedDiscount < 0 ? 0 : parsedDiscount)
+        : (legacyAdjustmentFee < 0 ? -legacyAdjustmentFee : 0);
+
     final totalAmount =
         CurrencyFormatter.tryParseBigIntFromJson(json['total_amount']) ?? 0;
 
@@ -235,20 +249,26 @@ class ReceiptScanResult {
         json['transaction_date'] as String?,
       ),
       items: items,
-      adjustmentFee: adjustmentFee,
+      extraFee: extraFee,
+      discountAmount: discountAmount,
       serverTotalAmount: totalAmount,
       totalMismatch: json['total_mismatch'] == true,
     );
   }
 
-  int get computedTotal =>
-      items.fold<int>(0, (sum, item) => sum + item.lineTotal) + adjustmentFee;
+  int get itemsSubtotal =>
+      items.fold<int>(0, (sum, item) => sum + item.lineTotal);
+
+  int get adjustmentFee => extraFee - discountAmount;
+
+  int get computedTotal => itemsSubtotal + extraFee - discountAmount;
 
   final String merchant;
   final String category;
   final DateTime? transactionDateWib;
   final List<ReceiptItemDraft> items;
-  final int adjustmentFee;
+  final int extraFee;
+  final int discountAmount;
   final int serverTotalAmount;
   final bool totalMismatch;
 }

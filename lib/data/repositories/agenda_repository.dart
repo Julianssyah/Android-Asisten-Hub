@@ -11,6 +11,11 @@ import '../models/todo_model.dart';
 abstract class AgendaRepository {
   Future<AgendaSchedulesSnapshot> fetchSchedulesForMonth(String monthYYYYMM);
 
+  Future<AgendaSchedulesSnapshot> fetchSchedulesForRange({
+    required String startDate,
+    required String endDate,
+  });
+
   Future<ScheduleModel> createSchedule({
     required String title,
     String? description,
@@ -62,6 +67,7 @@ abstract class AgendaRepository {
   Future<UserSettingsModel> updateSettings({
     bool? autoRolloverTodos,
     int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
   });
 }
 
@@ -77,6 +83,24 @@ class ApiAgendaRepository implements AgendaRepository {
     final data = await _apiClient.get(
       ApiEndpoints.schedules,
       queryParameters: <String, dynamic>{'month': monthYYYYMM},
+    );
+    if (data is! Map<String, dynamic>) {
+      throw const AppApiException(
+        errorCode: 'INVALID_RESPONSE',
+        message: 'Format respons jadwal tidak valid.',
+      );
+    }
+    return AgendaSchedulesSnapshot.fromJson(data);
+  }
+
+  @override
+  Future<AgendaSchedulesSnapshot> fetchSchedulesForRange({
+    required String startDate,
+    required String endDate,
+  }) async {
+    final data = await _apiClient.get(
+      ApiEndpoints.schedules,
+      queryParameters: <String, dynamic>{'start': startDate, 'end': endDate},
     );
     if (data is! Map<String, dynamic>) {
       throw const AppApiException(
@@ -264,6 +288,7 @@ class ApiAgendaRepository implements AgendaRepository {
   Future<UserSettingsModel> updateSettings({
     bool? autoRolloverTodos,
     int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
   }) async {
     final patch = <String, dynamic>{};
     if (autoRolloverTodos != null) {
@@ -271,6 +296,9 @@ class ApiAgendaRepository implements AgendaRepository {
     }
     if (defaultBillRemindDays != null) {
       patch['default_bill_remind_days'] = defaultBillRemindDays;
+    }
+    if (agendaNotificationsEnabled != null) {
+      patch['agenda_notifications_enabled'] = agendaNotificationsEnabled;
     }
 
     final data = await _apiClient.patch(ApiEndpoints.settings, data: patch);

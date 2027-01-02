@@ -11,6 +11,7 @@ import 'package:asisten_pribadi/data/models/ledger_page_model.dart';
 import 'package:asisten_pribadi/data/models/monthly_audit_model.dart';
 import 'package:asisten_pribadi/data/models/subscription_model.dart';
 import 'package:asisten_pribadi/data/models/subscription_payment_model.dart';
+import 'package:asisten_pribadi/data/models/transaction_model.dart';
 import 'package:asisten_pribadi/data/repositories/dashboard_repository.dart';
 import 'package:asisten_pribadi/data/repositories/finance_repository.dart';
 import 'package:asisten_pribadi/data/repositories/subscriptions_repository.dart';
@@ -168,6 +169,10 @@ class _StubFinanceRepo implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {}
 
@@ -179,6 +184,9 @@ class _StubFinanceRepo implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 

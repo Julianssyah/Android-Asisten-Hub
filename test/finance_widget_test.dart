@@ -289,6 +289,10 @@ class _FakeFinanceRepository implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {
     if (shouldThrowInsufficientBalance) {
@@ -299,6 +303,11 @@ class _FakeFinanceRepository implements FinanceRepository {
       );
     }
 
+    final trimmedNote = note?.trim();
+    final effectiveNote = (trimmedNote != null && trimmedNote.isNotEmpty)
+        ? trimmedNote
+        : null;
+
     lastCreatedTx = <String, dynamic>{
       'type': type.value,
       'title': title,
@@ -308,6 +317,11 @@ class _FakeFinanceRepository implements FinanceRepository {
       'to_account_id': toAccountId,
       'transaction_date': transactionDateIso,
       'real_balance_snapshot': realBalanceSnapshot,
+      'items': items?.map((e) => e.toJson()).toList(growable: false),
+      'extra_fee': extraFee ?? 0,
+      'discount_amount': discountAmount ?? 0,
+      'source_method': sourceMethod,
+      'note': effectiveNote,
     };
 
     transactions.insert(
@@ -318,9 +332,11 @@ class _FakeFinanceRepository implements FinanceRepository {
         title: title,
         category: category,
         amount: amount,
-        note: note,
-        items: const <TransactionItemModel>[],
-        sourceMethod: 'manual',
+        note: effectiveNote,
+        items: items ?? const <TransactionItemModel>[],
+        extraFee: extraFee ?? 0,
+        discountAmount: discountAmount ?? 0,
+        sourceMethod: sourceMethod,
         realBalanceSnapshot: realBalanceSnapshot,
         accountId: accountId,
         toAccountId: toAccountId,
@@ -358,8 +374,15 @@ class _FakeFinanceRepository implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {
+    final trimmedNote = note?.trim();
+    final effectiveNote = (trimmedNote != null && trimmedNote.isNotEmpty)
+        ? trimmedNote
+        : null;
     lastUpdatedTx = <String, dynamic>{
       'id': id,
       'title': title,
@@ -367,7 +390,10 @@ class _FakeFinanceRepository implements FinanceRepository {
       'amount': amount,
       'account_id': accountId,
       'transaction_date': transactionDateIso,
-      'note': note,
+      'items': items?.map((e) => e.toJson()).toList(growable: false),
+      'extra_fee': extraFee,
+      'discount_amount': discountAmount,
+      'note': effectiveNote,
     };
   }
 
@@ -932,6 +958,114 @@ void main() {
 
       expect(repo.lastUpdatedTx?['id'], 'tx-4');
       expect(repo.lastUpdatedTx?['amount'], 30000);
+    },
+  );
+
+  testWidgets(
+    'manual TransactionFormSheet supports items, extra_fee, discount_amount without duplicating note, and TransactionDetailSheet renders single clean breakdown',
+    (WidgetTester tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final prefs = await SharedPreferences.getInstance();
+      final legacyTx = TransactionModel(
+        id: 'tx-legacy-ui',
+        type: TransactionType.expense,
+        title: 'Ngopi Sore',
+        category: 'Makanan & Minuman',
+        amount: 21000,
+        note:
+            'Kopi Susu (2x Rp 10.000 = Rp 20.000), Biaya/Pajak: Rp 3.000, Diskon: Rp 2.000, Catatan: Meja pojok',
+        items: const <TransactionItemModel>[],
+        sourceMethod: 'manual',
+        accountId: 'acc-1',
+        transactionDateWib: DateTime(2026, 12, 24, 15, 0),
+      );
+      final repo = _FakeFinanceRepository(
+        initialTransactions: <TransactionModel>[legacyTx],
+      );
+
+      await _pumpFinanceTab(tester, prefs: prefs, repo: repo);
+
+      // 1. Inspect legacy combined note transaction in Detail Sheet -> shows structured card + clean pure note once
+      final mainScroll = find.descendant(
+        of: find.byKey(const Key('finance_ledger_listview')),
+        matching: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+        ),
+      );
+      final legacyTile = find.byKey(const Key('ledger_tile_tx-legacy-ui'));
+      await tester.scrollUntilVisible(legacyTile, 250, scrollable: mainScroll);
+      await tester.pumpAndSettle();
+      await tester.tap(legacyTile);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('tx_detail_breakdown_card')), findsOneWidget);
+      expect(find.text('Kopi Susu ×2'), findsOneWidget);
+      expect(find.text('Meja pojok'), findsOneWidget);
+      expect(find.textContaining('Biaya/Pajak:'), findsNothing);
+      expect(find.text('+Rp 3.000'), findsOneWidget);
+      expect(find.text('-Rp 2.000'), findsOneWidget);
+
+      await tester.ensureVisible(find.byTooltip('Tutup'));
+      await tester.tap(find.byTooltip('Tutup'));
+      await tester.pumpAndSettle();
+
+      // 2. Create a manual expense with item + extra_fee + discount_amount + pure note
+      final addBtn = find.byKey(const Key('finance_add_tx_button'));
+      await tester.scrollUntilVisible(addBtn, -250, scrollable: mainScroll);
+      await tester.pumpAndSettle();
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('tx_form_title_field')),
+        'Belanja Alat',
+      );
+      final toggleBreakdown = find.byKey(
+        const Key('tx_toggle_breakdown_button'),
+      );
+      await tester.ensureVisible(toggleBreakdown);
+      await tester.tap(toggleBreakdown);
+      await tester.pumpAndSettle();
+
+      final addItemBtn = find.byKey(const Key('tx_add_item_button'));
+      await tester.ensureVisible(addItemBtn);
+      await tester.tap(addItemBtn);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('tx_item_name_0')), 'Pulpen');
+      await tester.enterText(find.byKey(const Key('tx_item_qty_0')), '2');
+      await tester.enterText(find.byKey(const Key('tx_item_price_0')), '10000');
+      await tester.enterText(
+        find.byKey(const Key('tx_extra_fee_field')),
+        '2000',
+      );
+      await tester.enterText(
+        find.byKey(const Key('tx_discount_field')),
+        '1000',
+      );
+      await tester.enterText(
+        find.byKey(const Key('tx_form_note_field')),
+        'Untuk kantor',
+      );
+      await tester.pumpAndSettle();
+
+      // Computed total = 10.000 + 2.000 - 1.000 = 11.000
+      expect(
+        tester.widget<Text>(find.byKey(const Key('tx_form_computed_total'))).data,
+        'Rp 11.000',
+      );
+
+      final submitBtn = find.byKey(const Key('tx_form_submit_button'));
+      await tester.ensureVisible(submitBtn);
+      await tester.tap(submitBtn);
+      await tester.pumpAndSettle();
+
+      expect(repo.lastCreatedTx?['source_method'], 'manual');
+      expect(repo.lastCreatedTx?['amount'], 11000);
+      expect(repo.lastCreatedTx?['extra_fee'], 2000);
+      expect(repo.lastCreatedTx?['discount_amount'], 1000);
+      expect(repo.lastCreatedTx?['note'], 'Untuk kantor');
+      expect((repo.lastCreatedTx?['items'] as List<dynamic>).length, 1);
     },
   );
 }

@@ -106,19 +106,32 @@ class UserSettingsModel {
   const UserSettingsModel({
     required this.autoRolloverTodos,
     required this.defaultBillRemindDays,
+    this.agendaNotificationsEnabled = false,
+    this.agendaNotificationsSchemaReady = true,
   });
 
   factory UserSettingsModel.fromJson(Map<String, dynamic> json) {
+    final rawAutoRollover =
+        json['autoRolloverTodos'] ?? json['auto_rollover_todos'];
+    final rawBillRemind =
+        json['defaultBillRemindDays'] ?? json['default_bill_remind_days'];
+    final rawAgendaNotif =
+        json['agendaNotificationsEnabled'] ??
+        json['agenda_notifications_enabled'];
+    final rawSchemaReady =
+        json['agendaNotificationsSchemaReady'] ??
+        json['agenda_notifications_schema_ready'];
     return UserSettingsModel(
-      autoRolloverTodos: json['autoRolloverTodos'] != false,
+      autoRolloverTodos: rawAutoRollover != false,
       defaultBillRemindDays:
-          CurrencyFormatter.tryParseBigIntFromJson(
-            json['defaultBillRemindDays'],
-          ) ??
-          3,
+          CurrencyFormatter.tryParseBigIntFromJson(rawBillRemind) ?? 3,
+      agendaNotificationsEnabled: rawAgendaNotif == true,
+      agendaNotificationsSchemaReady: rawSchemaReady != false,
     );
   }
 
   final bool autoRolloverTodos;
   final int defaultBillRemindDays;
+  final bool agendaNotificationsEnabled;
+  final bool agendaNotificationsSchemaReady;
 }

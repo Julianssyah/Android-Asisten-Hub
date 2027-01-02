@@ -168,6 +168,10 @@ class _StubFinanceRepo implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {}
 
@@ -179,6 +183,9 @@ class _StubFinanceRepo implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 
@@ -247,8 +254,11 @@ class _FakeReceiptRepository implements ReceiptRepository {
     required String accountId,
     required String transactionDateIso,
     required List<ReceiptItemDraft> items,
+    int extraFee = 0,
+    int discountAmount = 0,
     String? note,
   }) async {
+    final trimmedNote = note?.trim();
     savedPayload = <String, dynamic>{
       'merchant': merchant,
       'category': category,
@@ -256,7 +266,11 @@ class _FakeReceiptRepository implements ReceiptRepository {
       'account_id': accountId,
       'transaction_date': transactionDateIso,
       'items': items.map((e) => e.toTransactionItemJson()).toList(),
-      'note': note,
+      'extra_fee': extraFee,
+      'discount_amount': discountAmount,
+      'note': (trimmedNote != null && trimmedNote.isNotEmpty)
+          ? trimmedNote
+          : null,
     };
   }
 }
@@ -290,7 +304,24 @@ void main() {
       expect(parsed.merchant, 'Indomaret Sumbersari');
       expect(parsed.transactionDateWib?.hour, 19);
       expect(parsed.computedTotal, 18000);
+      expect(parsed.extraFee, 0);
+      expect(parsed.discountAmount, 1500);
       expect(parsed.items.first.toTransactionItemJson()['line_total'], 7000);
+
+      final separated = ReceiptScanResult.fromJson(<String, dynamic>{
+        'merchant': 'Kopi Kenangan',
+        'category': 'Makanan & Minuman',
+        'transaction_date': '2026-12-18T19:30:00+07:00',
+        'items': <Map<String, dynamic>>[
+          <String, dynamic>{'name': 'Kopi', 'qty': 1, 'line_total': 20000},
+        ],
+        'extra_fee': 3000,
+        'discount_amount': 5000,
+        'total_amount': 18000,
+      });
+      expect(separated.extraFee, 3000);
+      expect(separated.discountAmount, 5000);
+      expect(separated.computedTotal, 18000);
     });
 
     test('AiRateLimitLockState restores future lock and expires cleanly', () {
@@ -366,7 +397,10 @@ void main() {
           find.byKey(const Key('receipt_review_merchant_field')),
           findsOneWidget,
         );
-        expect(find.text('Rp 19.500'), findsOneWidget);
+        expect(
+          tester.widget<Text>(find.byKey(const Key('receipt_review_total'))).data,
+          'Rp 19.500',
+        );
 
         // Edit item 0 subtotal to 10.000, add item 2 (5.000), delete item 1 (12.500) -> 15.000
         await tester.enterText(
@@ -394,7 +428,17 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('Rp 15.000'), findsOneWidget);
+        await tester.enterText(
+          find.byKey(const Key('receipt_extra_fee_field')),
+          '2000',
+        );
+        await tester.enterText(
+          find.byKey(const Key('receipt_discount_field')),
+          '1000',
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Rp 16.000'), findsOneWidget);
 
         final submitBtn = find.byKey(const Key('receipt_review_submit_button'));
         await tester.ensureVisible(submitBtn);
@@ -403,7 +447,10 @@ void main() {
 
         expect(receiptRepo.savedPayload, isNotNull);
         expect(receiptRepo.savedPayload!['merchant'], 'Indomaret Sumbersari');
-        expect(receiptRepo.savedPayload!['amount'], 15000);
+        expect(receiptRepo.savedPayload!['amount'], 16000);
+        expect(receiptRepo.savedPayload!['extra_fee'], 2000);
+        expect(receiptRepo.savedPayload!['discount_amount'], 1000);
+        expect(receiptRepo.savedPayload!['note'], isNull);
         expect((receiptRepo.savedPayload!['items'] as List<dynamic>).length, 2);
       },
     );

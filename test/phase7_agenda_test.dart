@@ -172,6 +172,10 @@ class _StubFinanceRepo implements FinanceRepository {
     String? toAccountId,
     required String transactionDateIso,
     int? realBalanceSnapshot,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
+    String sourceMethod = 'manual',
     String? note,
   }) async {}
 
@@ -183,6 +187,9 @@ class _StubFinanceRepo implements FinanceRepository {
     required int amount,
     required String accountId,
     required String transactionDateIso,
+    List<TransactionItemModel>? items,
+    int? extraFee,
+    int? discountAmount,
     String? note,
   }) async {}
 
@@ -242,7 +249,10 @@ class _FakeAgendaRepository implements AgendaRepository {
   late List<ScheduleModel> schedules;
   late List<TodoModel> todos;
   bool autoRolloverEnabled = true;
+  int defaultBillRemindDays = 3;
+  bool agendaNotificationsEnabled = true;
   int rolledCount = 1;
+  Map<String, dynamic>? lastSettingsPatch;
 
   @override
   Future<AgendaSchedulesSnapshot> fetchSchedulesForMonth(
@@ -252,6 +262,19 @@ class _FakeAgendaRepository implements AgendaRepository {
       items: List<ScheduleModel>.unmodifiable(schedules),
       rangeStart: '$monthYYYYMM-01',
       rangeEnd: '$monthYYYYMM-31',
+      totalCount: schedules.length,
+    );
+  }
+
+  @override
+  Future<AgendaSchedulesSnapshot> fetchSchedulesForRange({
+    required String startDate,
+    required String endDate,
+  }) async {
+    return AgendaSchedulesSnapshot(
+      items: List<ScheduleModel>.unmodifiable(schedules),
+      rangeStart: startDate,
+      rangeEnd: endDate,
       totalCount: schedules.length,
     );
   }
@@ -401,7 +424,8 @@ class _FakeAgendaRepository implements AgendaRepository {
   Future<UserSettingsModel> fetchSettings() async {
     return UserSettingsModel(
       autoRolloverTodos: autoRolloverEnabled,
-      defaultBillRemindDays: 3,
+      defaultBillRemindDays: defaultBillRemindDays,
+      agendaNotificationsEnabled: agendaNotificationsEnabled,
     );
   }
 
@@ -409,9 +433,21 @@ class _FakeAgendaRepository implements AgendaRepository {
   Future<UserSettingsModel> updateSettings({
     bool? autoRolloverTodos,
     int? defaultBillRemindDays,
+    bool? agendaNotificationsEnabled,
   }) async {
+    lastSettingsPatch = <String, dynamic>{
+      'auto_rollover_todos': ?autoRolloverTodos,
+      'default_bill_remind_days': ?defaultBillRemindDays,
+      'agenda_notifications_enabled': ?agendaNotificationsEnabled,
+    };
     if (autoRolloverTodos != null) {
       autoRolloverEnabled = autoRolloverTodos;
+    }
+    if (defaultBillRemindDays != null) {
+      this.defaultBillRemindDays = defaultBillRemindDays;
+    }
+    if (agendaNotificationsEnabled != null) {
+      this.agendaNotificationsEnabled = agendaNotificationsEnabled;
     }
     return fetchSettings();
   }
@@ -461,6 +497,8 @@ class _FakeLocalNotificationService implements LocalNotificationService {
   bool failNext = false;
   bool inexactNext = false;
   int cancelCalls = 0;
+  int cancelAllCalls = 0;
+  int permissionRequestCalls = 0;
   int testNotificationCalls = 0;
 
   @override
@@ -507,7 +545,19 @@ class _FakeLocalNotificationService implements LocalNotificationService {
   );
 
   @override
+  Future<bool> requestNotificationsPermissionOnDemand() async {
+    permissionRequestCalls += 1;
+    return !denyPermission;
+  }
+
+  @override
   Future<bool> requestExactAlarmPermissionOnly() async => true;
+
+  @override
+  Future<void> cancelAllPendingNotifications() async {
+    cancelAllCalls += 1;
+    activeIds.clear();
+  }
 
   @override
   Future<bool> deliverCatchUpNotification({
@@ -842,9 +892,35 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('Beli Kertas'), findsOneWidget);
 
-        // Open Settings -> toggle auto_rollover_todos & test notification button
+        // Open Settings -> toggle agenda_notifications_enabled, auto_rollover_todos & test notification button
         await tester.tap(find.byIcon(LucideIcons.settings));
         await tester.pumpAndSettle();
+
+        final agendaNotifSwitch = find.byKey(
+          const Key('settings_agenda_notifications_switch'),
+        );
+        await tester.scrollUntilVisible(agendaNotifSwitch, 200);
+        await tester.pumpAndSettle();
+        await tester.tap(agendaNotifSwitch);
+        await tester.pumpAndSettle();
+        expect(agendaRepo.agendaNotificationsEnabled, isFalse);
+        expect(
+          agendaRepo.lastSettingsPatch?['agenda_notifications_enabled'],
+          isFalse,
+        );
+        expect(notifService.cancelAllCalls, greaterThanOrEqualTo(1));
+        expect(notifService.activeIds, isEmpty);
+
+        // Turn back ON -> requests permission & persists true
+        await tester.tap(agendaNotifSwitch);
+        await tester.pumpAndSettle();
+        expect(agendaRepo.agendaNotificationsEnabled, isTrue);
+        expect(
+          agendaRepo.lastSettingsPatch?['agenda_notifications_enabled'],
+          isTrue,
+        );
+        expect(notifService.permissionRequestCalls, 1);
+
         final rolloverSwitch = find.byKey(
           const Key('settings_auto_rollover_switch'),
         );
@@ -1045,7 +1121,135 @@ void main() {
           notifService.deliveredCatchUpTitles,
           isNot(contains('Jadwal Sudah Berbunyi di Background')),
         );
+
+        // When today_todos has incomplete tasks and agendaNotificationsEnabled == true,
+        // deliverOverviewNotifications delivers a daily summary notification.
+        final todoNotifService = _FakeLocalNotificationService()
+          ..silentPermissionAllowed = true
+          ..activeIds.add('sch-stale');
+        final todoOverview = DashboardOverviewModel.fromJson(<String, dynamic>{
+          'today': DateWibFormatter.formatDateIso(nowWib),
+          'period_month': DateWibFormatter.currentPeriodMonth(),
+          'finance': <String, dynamic>{
+            'real_balance': 500000,
+            'total_transactions': 0,
+            'month_income': 0,
+            'month_expense': 0,
+            'audit_status': 'completed',
+            'needs_audit': false,
+          },
+          'today_schedules': const <Map<String, dynamic>>[],
+          'today_todos': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'id': 'td-1',
+              'task_title': 'Kirim Laporan',
+              'target_date': DateWibFormatter.formatDateIso(nowWib),
+              'priority': 'high',
+              'is_done': false,
+              'auto_rollover': true,
+            },
+            <String, dynamic>{
+              'id': 'td-2',
+              'task_title': 'Sudah Selesai',
+              'target_date': DateWibFormatter.formatDateIso(nowWib),
+              'priority': 'low',
+              'is_done': true,
+              'auto_rollover': true,
+            },
+          ],
+          'tomorrow_todos': const <Map<String, dynamic>>[],
+          'upcoming_bills': const <Map<String, dynamic>>[],
+          'alert_bills': const <Map<String, dynamic>>[],
+        });
+
+        final todoCount = await deliverOverviewNotifications(
+          overview: todoOverview,
+          notifications: todoNotifService,
+          strings: AppStrings(AppLanguage.indonesian),
+          nowWib: fixedClock,
+          agendaNotificationsEnabled: true,
+        );
+        expect(todoCount, 1);
+        expect(
+          todoNotifService.deliveredCatchUpTitles,
+          contains('1 To-Do Hari Ini Belum Selesai'),
+        );
+
+        // When agendaNotificationsEnabled == false, cancels pending notifications and delivers 0.
+        final disabledCount = await deliverOverviewNotifications(
+          overview: todoOverview,
+          notifications: todoNotifService,
+          strings: AppStrings(AppLanguage.indonesian),
+          nowWib: fixedClock,
+          agendaNotificationsEnabled: false,
+        );
+        expect(disabledCount, 0);
+        expect(todoNotifService.cancelAllCalls, 1);
+        expect(todoNotifService.activeIds, isEmpty);
       },
     );
+
+    test('UserSettingsModel parses agendaNotificationsEnabled with false default and schemaReady flag', () {
+      final off = UserSettingsModel.fromJson(<String, dynamic>{
+        'autoRolloverTodos': false,
+        'defaultBillRemindDays': 5,
+        'agendaNotificationsEnabled': false,
+        'agendaNotificationsSchemaReady': false,
+      });
+      expect(off.autoRolloverTodos, isFalse);
+      expect(off.defaultBillRemindDays, 5);
+      expect(off.agendaNotificationsEnabled, isFalse);
+      expect(off.agendaNotificationsSchemaReady, isFalse);
+
+      final defaulted = UserSettingsModel.fromJson(<String, dynamic>{
+        'autoRolloverTodos': true,
+        'defaultBillRemindDays': 3,
+      });
+      expect(defaulted.agendaNotificationsEnabled, isFalse);
+      expect(defaulted.agendaNotificationsSchemaReady, isTrue);
+    });
+
+    test('deliverOverviewNotifications schedules H-1 and all-day upcoming schedules from range', () async {
+      final nowWib = DateTime(2026, 12, 25, 10, 0);
+      final notifService = _FakeLocalNotificationService()
+        ..silentPermissionAllowed = true;
+      final overview = DashboardOverviewModel.fromJson(<String, dynamic>{
+        'today': '2026-12-25',
+        'period_month': '2026-12',
+        'finance': <String, dynamic>{
+          'real_balance': 500000,
+          'total_transactions': 0,
+          'month_income': 0,
+          'month_expense': 0,
+          'audit_status': 'completed',
+          'needs_audit': false,
+        },
+        'today_schedules': const <Map<String, dynamic>>[],
+        'today_todos': const <Map<String, dynamic>>[],
+        'tomorrow_todos': const <Map<String, dynamic>>[],
+        'upcoming_bills': const <Map<String, dynamic>>[],
+        'alert_bills': const <Map<String, dynamic>>[],
+      });
+      final upcomingAllDayH1 = ScheduleModel(
+        id: 'sch-allday-h1',
+        title: 'Liburan Keluarga',
+        category: 'Acara / Event',
+        startAtWib: DateTime(2026, 12, 27, 0, 0),
+        isAllDay: true,
+        remindMinutesBefore: 1440,
+        isCompleted: false,
+      );
+
+      final count = await deliverOverviewNotifications(
+        overview: overview,
+        notifications: notifService,
+        strings: AppStrings(AppLanguage.indonesian),
+        nowWib: nowWib,
+        upcomingSchedules: <ScheduleModel>[upcomingAllDayH1],
+        agendaNotificationsEnabled: true,
+      );
+      expect(count, 0);
+      expect(notifService.activeIds, contains('sch-allday-h1'));
+    });
   });
 }

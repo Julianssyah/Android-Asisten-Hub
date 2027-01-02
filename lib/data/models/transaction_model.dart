@@ -29,9 +29,22 @@ class TransactionItemModel {
     return TransactionItemModel(
       name: name,
       qty: effectiveQty,
-      unitPrice: unitPrice,
-      lineTotal: lineTotal,
+      unitPrice: unitPrice < 0 ? 0 : unitPrice,
+      lineTotal: lineTotal < 0 ? 0 : lineTotal,
     );
+  }
+
+  Map<String, dynamic> toJson() {
+    final safeQty = qty < 1 ? 1 : qty;
+    final safeLineTotal = lineTotal < 0 ? 0 : lineTotal;
+    final resolvedUnit = (safeLineTotal / safeQty).round();
+    return <String, dynamic>{
+      'name': name.trim(),
+      'qty': safeQty,
+      'unit_price': resolvedUnit,
+      'price': safeLineTotal,
+      'line_total': safeLineTotal,
+    };
   }
 
   final String name;
@@ -40,8 +53,22 @@ class TransactionItemModel {
   final int lineTotal;
 }
 
+class _ParsedLegacyNote {
+  const _ParsedLegacyNote({
+    this.items = const <TransactionItemModel>[],
+    this.extraFee = 0,
+    this.discountAmount = 0,
+    this.cleanUserNote,
+  });
+
+  final List<TransactionItemModel> items;
+  final int extraFee;
+  final int discountAmount;
+  final String? cleanUserNote;
+}
+
 class TransactionModel {
-  const TransactionModel({
+  TransactionModel({
     required this.id,
     required this.type,
     required this.title,
@@ -49,6 +76,8 @@ class TransactionModel {
     required this.amount,
     this.note,
     required this.items,
+    this.extraFee = 0,
+    this.discountAmount = 0,
     required this.sourceMethod,
     this.realBalanceSnapshot,
     required this.accountId,
@@ -87,6 +116,11 @@ class TransactionModel {
               .toList(growable: false)
         : const <TransactionItemModel>[];
 
+    final parsedExtraFee =
+        CurrencyFormatter.tryParseBigIntFromJson(json['extra_fee']) ?? 0;
+    final parsedDiscount =
+        CurrencyFormatter.tryParseBigIntFromJson(json['discount_amount']) ?? 0;
+
     return TransactionModel(
       id: id,
       type: type,
@@ -95,6 +129,8 @@ class TransactionModel {
       amount: amount,
       note: json['note'] as String?,
       items: items,
+      extraFee: parsedExtraFee < 0 ? 0 : parsedExtraFee,
+      discountAmount: parsedDiscount < 0 ? 0 : parsedDiscount,
       sourceMethod: (json['source_method'] as String?) ?? 'manual',
       realBalanceSnapshot: CurrencyFormatter.tryParseBigIntFromJson(
         json['real_balance_snapshot'],
@@ -116,6 +152,8 @@ class TransactionModel {
   final int amount;
   final String? note;
   final List<TransactionItemModel> items;
+  final int extraFee;
+  final int discountAmount;
   final String sourceMethod;
   final int? realBalanceSnapshot;
   final String accountId;
@@ -123,6 +161,138 @@ class TransactionModel {
   final String? loanId;
   final DateTime transactionDateWib;
   final DateTime? createdAtWib;
+
+  late final _ParsedLegacyNote _legacyParsed = _parseLegacyNote(note, items);
+
+  static final RegExp _legacyItemPattern = RegExp(
+    r'([^,;\n]+?)\s*\(\s*(\d+)\s*[x×]\s*Rp\s*([\d.]+)\s*=\s*Rp\s*([\d.]+)\s*\)',
+    caseSensitive: false,
+  );
+  static final RegExp _legacyFeePattern = RegExp(
+    r'(?:^|[,;\n]\s*)(?:Biaya\s*(?:/\s*Pajak|Tambahan)?|Pajak)\s*:\s*(?:Rp\s*)?([\d.]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _legacyDiscountPattern = RegExp(
+    r'(?:^|[,;\n]\s*)(?:Diskon|Promo|Potongan)\s*:\s*(?:-?\s*Rp\s*)?([\d.]+)',
+    caseSensitive: false,
+  );
+  static final RegExp _legacyUserNotePattern = RegExp(
+    r'(?:^|[,;\n]\s*)Catatan\s*:\s*(.*)$',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static int _parseDigits(String raw) {
+    final digits = raw.replaceAll(RegExp(r'\D'), '');
+    if (digits.isEmpty) return 0;
+    return int.tryParse(digits) ?? 0;
+  }
+
+  static _ParsedLegacyNote _parseLegacyNote(
+    String? rawNote,
+    List<TransactionItemModel> structuredItems,
+  ) {
+    final trimmed = rawNote?.trim();
+    if (trimmed == null || trimmed.isEmpty) {
+      return const _ParsedLegacyNote();
+    }
+
+    // Check if legacy ReceiptReviewSheet auto-filled "Item1 x2, Item2 x1".
+    if (structuredItems.isNotEmpty) {
+      final legacySummary = structuredItems
+          .map((e) => '${e.name} x${e.qty}')
+          .join(', ');
+      final clippedLegacy = legacySummary.length > 400
+          ? '${legacySummary.substring(0, 397)}...'
+          : legacySummary;
+      if (trimmed == legacySummary || trimmed == clippedLegacy) {
+        return const _ParsedLegacyNote();
+      }
+    }
+
+    final itemMatches = _legacyItemPattern.allMatches(trimmed).toList();
+    final feeMatches = _legacyFeePattern.allMatches(trimmed).toList();
+    final discountMatches = _legacyDiscountPattern.allMatches(trimmed).toList();
+    final noteMatch = _legacyUserNotePattern.firstMatch(trimmed);
+
+    final hasCombinedMetadata =
+        itemMatches.isNotEmpty ||
+        feeMatches.isNotEmpty ||
+        discountMatches.isNotEmpty;
+
+    if (!hasCombinedMetadata && noteMatch == null) {
+      return _ParsedLegacyNote(cleanUserNote: trimmed);
+    }
+
+    final parsedItems = <TransactionItemModel>[];
+    for (final m in itemMatches) {
+      final itemName = (m.group(1) ?? '').trim();
+      final qty = (int.tryParse(m.group(2) ?? '1') ?? 1).clamp(1, 999999);
+      final unitPrice = _parseDigits(m.group(3) ?? '');
+      final lineTotal = _parseDigits(m.group(4) ?? '');
+      if (itemName.isNotEmpty) {
+        parsedItems.add(
+          TransactionItemModel(
+            name: itemName,
+            qty: qty,
+            unitPrice: unitPrice,
+            lineTotal: lineTotal > 0 ? lineTotal : qty * unitPrice,
+          ),
+        );
+      }
+    }
+
+    var parsedFee = 0;
+    for (final m in feeMatches) {
+      parsedFee += _parseDigits(m.group(1) ?? '');
+    }
+
+    var parsedDiscount = 0;
+    for (final m in discountMatches) {
+      parsedDiscount += _parseDigits(m.group(1) ?? '');
+    }
+
+    String? cleanNote;
+    if (noteMatch != null) {
+      final extracted = (noteMatch.group(1) ?? '').trim();
+      cleanNote = extracted.isEmpty ? null : extracted;
+    } else if (hasCombinedMetadata) {
+      final stripped = trimmed
+          .replaceAll(_legacyItemPattern, '')
+          .replaceAll(_legacyFeePattern, '')
+          .replaceAll(_legacyDiscountPattern, '')
+          .replaceAll(RegExp(r'^[\s,;]+|[\s,;]+$'), '')
+          .trim();
+      cleanNote = stripped.isEmpty ? null : stripped;
+    }
+
+    return _ParsedLegacyNote(
+      items: List<TransactionItemModel>.unmodifiable(parsedItems),
+      extraFee: parsedFee,
+      discountAmount: parsedDiscount,
+      cleanUserNote: cleanNote,
+    );
+  }
+
+  List<TransactionItemModel> get effectiveItems =>
+      items.isNotEmpty ? items : _legacyParsed.items;
+
+  int get effectiveExtraFee =>
+      extraFee > 0 ? extraFee : _legacyParsed.extraFee;
+
+  int get effectiveDiscountAmount =>
+      discountAmount > 0 ? discountAmount : _legacyParsed.discountAmount;
+
+  int get effectiveItemsSubtotal =>
+      effectiveItems.fold<int>(0, (sum, item) => sum + item.lineTotal);
+
+  bool get hasStructuredBreakdown =>
+      effectiveItems.isNotEmpty ||
+      effectiveExtraFee > 0 ||
+      effectiveDiscountAmount > 0;
+
+  /// Pure user note with any legacy item/fee/discount summary stripped.
+  String? get cleanUserNote => _legacyParsed.cleanUserNote;
 
   bool get isEditable => AppConstants.userEditableTypes.contains(type);
 

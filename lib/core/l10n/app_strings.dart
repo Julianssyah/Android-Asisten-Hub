@@ -452,9 +452,11 @@ class AppStrings {
             : 'VERCEL_API_URL in env.json is not configured.';
       }
       if (error.errorCode == 'SCHEMA_NOT_READY') {
-        return isIndonesian
-            ? 'Skema atau RPC dashboard belum siap pada database target.'
-            : 'Dashboard schema or RPC is not ready on the target database.';
+        return error.message.isNotEmpty
+            ? error.message
+            : (isIndonesian
+                  ? 'Skema database belum siap. Jalankan migrasi supabase/schema_fix_v2.sql terlebih dahulu.'
+                  : 'Database schema is not ready. Please run supabase/schema_fix_v2.sql migration first.');
       }
       return error.message;
     }
@@ -573,7 +575,23 @@ class AppStrings {
   String get txSourceMethodLabel =>
       isIndonesian ? 'Metode Pencatatan' : 'Source Method';
   String get txItemsLabel =>
-      isIndonesian ? 'Daftar Item Struk' : 'Receipt Items';
+      isIndonesian ? 'Rincian Item & Biaya' : 'Items & Fee Breakdown';
+  String get txBreakdownSectionTitle =>
+      isIndonesian ? 'Rincian Item, Biaya & Diskon (Opsional)' : 'Items, Extra Fee & Discount (Optional)';
+  String get txItemsSubtotalLabel =>
+      isIndonesian ? 'Subtotal Barang' : 'Items Subtotal';
+  String get txExtraFeeLabel =>
+      isIndonesian ? 'Biaya Tambahan (Pajak / Ongkir)' : 'Extra Fee (Tax / Shipping)';
+  String get txDiscountAmountLabel =>
+      isIndonesian ? 'Diskon / Promo' : 'Discount / Promo';
+  String get txFinalTotalLabel =>
+      isIndonesian ? 'Total Akhir' : 'Final Total';
+  String get txComputedFromItemsHint => isIndonesian
+      ? 'Nominal otomatis dihitung dari Subtotal Barang + Biaya Tambahan − Diskon.'
+      : 'Amount is automatically calculated from Items Subtotal + Extra Fee − Discount.';
+  String get agendaNotificationsSchemaNotReadyHint => isIndonesian
+      ? 'Kolom sinkronisasi notifikasi belum tersedia di database. Jalankan supabase/schema_fix_v2.sql untuk mengaktifkan.'
+      : 'Notification sync column is not yet available in the database. Run supabase/schema_fix_v2.sql to enable it.';
   String get editButton => isIndonesian ? 'Ubah' : 'Edit';
   String get deleteButton => isIndonesian ? 'Hapus' : 'Delete';
   String get deleteTxConfirmTitle =>
@@ -1039,9 +1057,33 @@ class AppStrings {
         : '$formattedAmount • Due in $daysUntilDue day(s)';
   }
 
+  String catchUpTodoSummaryTitle(int count) => isIndonesian
+      ? '$count To-Do Hari Ini Belum Selesai'
+      : '$count Pending To-Do(s) Today';
+
+  String catchUpTodoSummaryBody(List<String> titles) {
+    final preview = titles.take(3).join(' • ');
+    final extra = titles.length - 3;
+    if (extra > 0) {
+      return isIndonesian
+          ? '$preview (+$extra lainnya)'
+          : '$preview (+$extra more)';
+    }
+    return preview;
+  }
+
   String get syncBannerNote => isIndonesian
       ? 'Jadwal tersimpan di database Asisten Hub. Izin notifikasi & alarm presisi diminta hanya saat Anda mengaktifkan pengingat.'
       : 'Schedules live in Asisten Hub database. Notification & exact-alarm permissions are requested only when enabling a reminder.';
+
+  String get agendaNotificationsDisabledBanner => isIndonesian
+      ? 'Notifikasi Agenda sedang dimatikan di Pengaturan (tersinkron dengan Web). Jadwal notifikasi lokal dibatalkan.'
+      : 'Agenda notifications are turned off in Settings (synced with Web). Pending local notifications are cancelled.';
+  String get openSettingsButton =>
+      isIndonesian ? 'Buka Pengaturan' : 'Open Settings';
+  String get reminderGlobalDisabledMsg => isIndonesian
+      ? 'Aktifkan dulu Notifikasi Agenda di Pengaturan untuk menjadwalkan pengingat.'
+      : 'Enable Agenda Notifications in Settings first to schedule reminders.';
 
   String get addTodoButton => isIndonesian ? 'Tambah To-Do' : 'Add To-Do';
   String get editTodoTitle => isIndonesian ? 'Ubah To-Do' : 'Edit To-Do';
@@ -1084,11 +1126,26 @@ class AppStrings {
   String get agendaSettingsTitle => isIndonesian
       ? 'Sinkronisasi & Pengaturan Server'
       : 'Sync & Server Settings';
+  String get agendaNotificationsSettingLabel => isIndonesian
+      ? 'Notifikasi Agenda & Tagihan'
+      : 'Agenda & Bill Notifications';
+  String get agendaNotificationsSettingHint => isIndonesian
+      ? 'Tersinkron dengan Web. Jika aktif, jadwal, To-Do hari ini, dan tagihan akan dijadwalkan ke notifikasi HP.'
+      : 'Synced with Web. Schedules local notifications for events, today\'s To-Dos, and due bills when enabled.';
   String get autoRolloverSettingLabel =>
       isIndonesian ? 'Auto-Rollover To-Do Harian' : 'Daily To-Do Auto-Rollover';
   String get autoRolloverSettingHint => isIndonesian
       ? 'Pindahkan tugas belum selesai dari hari sebelumnya saat Dashboard/Agenda dibuka.'
       : 'Automatically carry unfinished tasks into today on WIB rollover.';
+  String get defaultBillRemindDaysLabel => isIndonesian
+      ? 'Pengingat Default Tagihan'
+      : 'Default Bill Reminder Lead Time';
+  String billRemindDaysOptionLabel(int days) {
+    if (days <= 0) {
+      return isIndonesian ? 'Hari H jatuh tempo' : 'On due date';
+    }
+    return isIndonesian ? '$days hari sebelumnya' : '$days day(s) before';
+  }
 
   // Phase 8 Export PDF
   String get exportPdfCta => 'Export PDF';

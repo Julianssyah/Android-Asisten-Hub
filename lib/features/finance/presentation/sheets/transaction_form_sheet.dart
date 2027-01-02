@@ -12,6 +12,7 @@ import '../../../../data/models/account_balance_model.dart';
 import '../../../../data/models/transaction_model.dart';
 import '../../../../shared/widgets/sheet_helpers.dart';
 import '../../providers/finance_providers.dart';
+import '../widgets/transaction_breakdown_editor.dart';
 import 'account_form_sheet.dart';
 
 Future<bool> showTransactionFormSheet(
@@ -23,6 +24,7 @@ Future<bool> showTransactionFormSheet(
   final result = await showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
+    useRootNavigator: true,
     useSafeArea: true,
     builder: (context) => TransactionFormSheet(
       editing: editing,
@@ -55,19 +57,26 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
   late final TextEditingController _titleController;
   late final TextEditingController _amountController;
   late final TextEditingController _actualBalanceController;
+  late final TextEditingController _extraFeeController;
+  late final TextEditingController _discountController;
   late final TextEditingController _noteController;
+  late final List<EditableBreakdownItem> _itemRows;
 
   late TransactionType _type;
   late String _category;
   late DateTime _selectedDateTimeWib;
   bool _recordToLastMonth = false;
   bool _actualBalanceInitialized = false;
+  bool _showBreakdownEditor = false;
   String? _accountId;
   String? _toAccountId;
   bool _isSubmitting = false;
   String? _errorMessage;
 
   bool get _isEditing => widget.editing != null;
+
+  bool get _supportsBreakdown =>
+      _type == TransactionType.income || _type == TransactionType.expense;
 
   @override
   void initState() {
@@ -102,10 +111,41 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
         } else {
           _actualBalanceController = TextEditingController();
         }
+        _itemRows = <EditableBreakdownItem>[];
+        _extraFeeController = TextEditingController();
+        _discountController = TextEditingController();
+        _noteController = TextEditingController(text: editing.note ?? '');
       } else {
         _actualBalanceController = TextEditingController();
+        _itemRows = editing.effectiveItems
+            .map(
+              (item) => EditableBreakdownItem(
+                name: item.name,
+                qty: item.qty,
+                lineTotal: item.lineTotal,
+              ),
+            )
+            .toList();
+        _extraFeeController = TextEditingController(
+          text: editing.effectiveExtraFee > 0
+              ? CurrencyFormatter.formatNumberOnly(editing.effectiveExtraFee)
+              : '',
+        );
+        _discountController = TextEditingController(
+          text: editing.effectiveDiscountAmount > 0
+              ? CurrencyFormatter.formatNumberOnly(
+                  editing.effectiveDiscountAmount,
+                )
+              : '',
+        );
+        _noteController = TextEditingController(
+          text: editing.cleanUserNote ?? '',
+        );
+        _showBreakdownEditor =
+            _itemRows.isNotEmpty ||
+            editing.effectiveExtraFee > 0 ||
+            editing.effectiveDiscountAmount > 0;
       }
-      _noteController = TextEditingController(text: editing.note ?? '');
     } else {
       final initialType =
           widget.initialType != null &&
@@ -122,7 +162,10 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
       _titleController = TextEditingController(text: defaultTitle);
       _amountController = TextEditingController();
       _actualBalanceController = TextEditingController();
+      _extraFeeController = TextEditingController();
+      _discountController = TextEditingController();
       _noteController = TextEditingController();
+      _itemRows = <EditableBreakdownItem>[];
     }
   }
 
@@ -131,7 +174,12 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
     _titleController.dispose();
     _amountController.dispose();
     _actualBalanceController.dispose();
+    _extraFeeController.dispose();
+    _discountController.dispose();
     _noteController.dispose();
+    for (final row in _itemRows) {
+      row.dispose();
+    }
     super.dispose();
   }
 
@@ -174,6 +222,47 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
     return AppConstants.expenseCategories;
   }
 
+  int get _extraFee =>
+      CurrencyFormatter.parseNonNegativeInput(_extraFeeController.text) ?? 0;
+
+  int get _discountAmount =>
+      CurrencyFormatter.parseNonNegativeInput(_discountController.text) ?? 0;
+
+  int get _itemsSubtotal =>
+      _itemRows.fold<int>(0, (sum, row) => sum + row.parsedLineTotal);
+
+  int get _computedBreakdownTotal =>
+      _itemsSubtotal + _extraFee - _discountAmount;
+
+  void _syncAmountFromBreakdown() {
+    if (!_supportsBreakdown || _itemRows.isEmpty) return;
+    final total = _computedBreakdownTotal;
+    _amountController.text = total > 0
+        ? CurrencyFormatter.formatNumberOnly(total)
+        : '0';
+  }
+
+  void _addBreakdownItem() {
+    setState(() {
+      _itemRows.add(EditableBreakdownItem(name: '', qty: 1, lineTotal: 0));
+      _syncAmountFromBreakdown();
+    });
+  }
+
+  void _removeBreakdownItem(int index) {
+    setState(() {
+      final removed = _itemRows.removeAt(index);
+      removed.dispose();
+      _syncAmountFromBreakdown();
+    });
+  }
+
+  void _onBreakdownChanged() {
+    setState(() {
+      _syncAmountFromBreakdown();
+    });
+  }
+
   void _onTypeChanged(TransactionType nextType) {
     final defaultAdjTitle = ref.read(appStringsProvider).defaultAdjustmentTitle;
     setState(() {
@@ -189,6 +278,9 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
         if (_titleController.text.trim() == defaultAdjTitle) {
           _titleController.clear();
         }
+      }
+      if (_supportsBreakdown && _itemRows.isNotEmpty) {
+        _syncAmountFromBreakdown();
       }
     });
   }
@@ -269,6 +361,10 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
 
     final int finalAmount;
     int? realBalanceSnapshot;
+    List<TransactionItemModel>? payloadItems;
+    int? payloadExtraFee;
+    int? payloadDiscountAmount;
+
     if (_type == TransactionType.adjustment) {
       final actualBalance = CurrencyFormatter.parseNonNegativeInput(
         _actualBalanceController.text,
@@ -285,15 +381,33 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
       }
       finalAmount = difference;
       realBalanceSnapshot = actualBalance;
+    } else if (_supportsBreakdown && _itemRows.isNotEmpty) {
+      final total = _computedBreakdownTotal;
+      if (total <= 0) {
+        setState(() => _errorMessage = strings.txAmountInvalidError);
+        return;
+      }
+      finalAmount = total;
+      payloadItems = _itemRows
+          .where((r) => r.nameController.text.trim().isNotEmpty)
+          .map((r) => r.toTransactionItemModel())
+          .toList(growable: false);
+      payloadExtraFee = _extraFee;
+      payloadDiscountAmount = _discountAmount;
     } else {
       final parsedPositive = CurrencyFormatter.parsePositiveInput(
         _amountController.text,
       );
-      if (parsedPositive == null) {
+      if (parsedPositive == null || parsedPositive <= 0) {
         setState(() => _errorMessage = strings.txAmountInvalidError);
         return;
       }
       finalAmount = parsedPositive;
+      if (_supportsBreakdown) {
+        payloadItems = const <TransactionItemModel>[];
+        payloadExtraFee = _extraFee;
+        payloadDiscountAmount = _discountAmount;
+      }
     }
 
     final effectiveDateWib =
@@ -317,6 +431,9 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
           amount: finalAmount,
           accountId: selectedAccount,
           transactionDateIso: dateIso,
+          items: payloadItems,
+          extraFee: payloadExtraFee,
+          discountAmount: payloadDiscountAmount,
           note: _noteController.text,
         );
       } else {
@@ -329,6 +446,10 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
           toAccountId: selectedTarget,
           transactionDateIso: dateIso,
           realBalanceSnapshot: realBalanceSnapshot,
+          items: payloadItems,
+          extraFee: payloadExtraFee,
+          discountAmount: payloadDiscountAmount,
+          sourceMethod: 'manual',
           note: _noteController.text,
         );
       }
@@ -442,6 +563,19 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
                     _type == TransactionType.adjustment && _recordToLastMonth
                     ? _previousMonthEndWib()
                     : _selectedDateTimeWib;
+
+                final hasBreakdownItems =
+                    _supportsBreakdown && _itemRows.isNotEmpty;
+                final showBreakdownSummary =
+                    _supportsBreakdown &&
+                    (_itemRows.isNotEmpty ||
+                        _extraFee > 0 ||
+                        _discountAmount > 0);
+                final manualBaseAmount =
+                    CurrencyFormatter.parseNonNegativeInput(
+                      _amountController.text,
+                    ) ??
+                    0;
 
                 return Form(
                   key: _formKey,
@@ -716,7 +850,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
                         TextFormField(
                           key: const Key('tx_form_amount_field'),
                           controller: _amountController,
-                          enabled: !_isSubmitting,
+                          enabled: !_isSubmitting && !hasBreakdownItems,
                           keyboardType: TextInputType.number,
                           inputFormatters: <TextInputFormatter>[
                             ThousandsSeparatorInputFormatter(),
@@ -725,8 +859,23 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
                           decoration: InputDecoration(
                             labelText: strings.txAmountLabel,
                             prefixText: 'Rp ',
+                            helperText: hasBreakdownItems
+                                ? strings.txComputedFromItemsHint
+                                : null,
+                            helperMaxLines: 2,
                           ),
+                          onChanged: (_) {
+                            if (_supportsBreakdown) {
+                              setState(() {});
+                            }
+                          },
                           validator: (value) {
+                            if (hasBreakdownItems) {
+                              if (_computedBreakdownTotal <= 0) {
+                                return strings.txAmountInvalidError;
+                              }
+                              return null;
+                            }
                             final parsed = CurrencyFormatter.parsePositiveInput(
                               value ?? '',
                             );
@@ -736,8 +885,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
                             return null;
                           },
                         ),
-                        if (_type == TransactionType.income ||
-                            _type == TransactionType.expense) ...<Widget>[
+                        if (_supportsBreakdown) ...<Widget>[
                           const SizedBox(height: 12),
                           DropdownButtonFormField<String>(
                             key: ValueKey<String>(
@@ -795,6 +943,39 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
                                 setState(() => _toAccountId = val),
                           ),
                         ],
+                        if (_supportsBreakdown) ...<Widget>[
+                          const SizedBox(height: 12),
+                          if (!_showBreakdownEditor)
+                            OutlinedButton.icon(
+                              key: const Key('tx_toggle_breakdown_button'),
+                              onPressed: _isSubmitting
+                                  ? null
+                                  : () => setState(
+                                      () => _showBreakdownEditor = true,
+                                    ),
+                              icon: const Icon(LucideIcons.receipt, size: 16),
+                              label: Text(strings.txBreakdownSectionTitle),
+                            )
+                          else
+                            TransactionBreakdownEditor(
+                              keyPrefix: 'tx',
+                              sectionTitle: strings.txBreakdownSectionTitle,
+                              items: _itemRows,
+                              extraFeeController: _extraFeeController,
+                              discountController: _discountController,
+                              strings: strings,
+                              enabled: !_isSubmitting,
+                              onChanged: _onBreakdownChanged,
+                              onAddItem: _addBreakdownItem,
+                              onDeleteItem: _removeBreakdownItem,
+                              showSummaryCard: showBreakdownSummary,
+                              totalLabel: strings.txFinalTotalLabel,
+                              totalValueKey: const Key(
+                                'tx_form_computed_total',
+                              ),
+                              manualBaseAmount: manualBaseAmount,
+                            ),
+                        ],
                         const SizedBox(height: 12),
                       ],
                       InkWell(
@@ -830,6 +1011,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
+                        key: const Key('tx_form_note_field'),
                         controller: _noteController,
                         enabled: !_isSubmitting,
                         maxLines: 2,

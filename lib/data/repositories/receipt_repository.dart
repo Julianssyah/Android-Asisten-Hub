@@ -23,6 +23,8 @@ abstract class ReceiptRepository {
     required String accountId,
     required String transactionDateIso,
     required List<ReceiptItemDraft> items,
+    int extraFee = 0,
+    int discountAmount = 0,
     String? note,
   });
 }
@@ -86,6 +88,8 @@ class ApiReceiptRepository implements ReceiptRepository {
     required String accountId,
     required String transactionDateIso,
     required List<ReceiptItemDraft> items,
+    int extraFee = 0,
+    int discountAmount = 0,
     String? note,
   }) async {
     final trimmedNote = note?.trim();
@@ -106,6 +110,8 @@ class ApiReceiptRepository implements ReceiptRepository {
         'items': items
             .map((item) => item.toTransactionItemJson())
             .toList(growable: false),
+        if (extraFee > 0) 'extra_fee': extraFee,
+        if (discountAmount > 0) 'discount_amount': discountAmount,
         'note': ?effectiveNote,
       },
     );
